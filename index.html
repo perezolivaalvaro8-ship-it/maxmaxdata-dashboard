@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Maxmaxdata - Dashboard</title>
+    <script src="https://jsdelivr.net"></script>
+    <script src="https://jsdelivr.net"></script>
+    <script src="https://jsdelivr.net"></script>
+    <style>
+        body { background-color: #0B111E; color: #E5E7EB; font-family: sans-serif; }
+        .custom-card { background: rgba(17, 24, 39, 0.7); border: 1px solid rgba(255, 255, 255, 0.05); }
+    </style>
+</head>
+<body class="p-4 min-h-screen">
+    <header class="mb-6 border-b border-gray-800 pb-4">
+        <h1 class="text-xl font-black text-white">MAXMAXDATA <span class="text-cyan-400 text-sm">| Camisetas BI</span></h1>
+        <button id="downloadTemplate" class="mt-2 text-xs bg-gray-800 px-3 py-1.5 rounded text-gray-300">📦 Descargar Plantilla</button>
+    </header>
+    <main class="space-y-4">
+        <section id="dropZone" class="custom-card border-2 border-dashed border-gray-700 rounded-xl p-6 text-center cursor-pointer">
+            <input type="file" id="fileInput" accept=".xlsx, .xls" class="hidden">
+            <p class="text-sm font-bold text-white">Toca aquí para cargar tu Excel de Camisetas</p>
+            <p class="text-[11px] text-gray-400 mt-1">Columnas: Fecha, Camiseta, Unidades, Provincia</p>
+        </section>
+        <div id="dashboardContent" class="hidden space-y-4">
+            <section class="grid grid-cols-2 gap-3 text-center">
+                <div class="custom-card p-3 rounded-xl"><span class="text-[10px] text-gray-400 block">Unidades</span><span id="kpiUnidades" class="text-lg font-bold text-white">-</span></div>
+                <div class="custom-card p-3 rounded-xl border-l-2 border-cyan-400"><span class="text-[10px] text-gray-400 block">Ingresos Base</span><span id="kpiIngresos" class="text-lg font-bold text-cyan-400">-</span></div>
+                <div class="custom-card p-3 rounded-xl"><span class="text-[10px] text-gray-400 block">IVA (21%)</span><span id="kpiIva" class="text-lg font-bold text-purple-400">-</span></div>
+                <div class="custom-card p-3 rounded-xl border-l-2 border-emerald-400"><span class="text-[10px] text-gray-400 block">Margen Neto</span><span id="kpiMargen" class="text-lg font-bold text-emerald-400">-</span></div>
+            </section>
+            <div class="custom-card p-4 rounded-xl min-h-[200px]"><canvas id="chartModelos"></canvas></div>
+            <div class="custom-card p-4 rounded-xl max-h-[200px] overflow-y-auto" id="provinciasContainer"></div>
+        </div>
+    </main>
+    <script>
+        let rawData = []; const COSTE_UNITARIO = 7.99, PVP_UNITARIO_BASE = 27.99, IVA_FACTOR = 0.21;
+        let chartInst = null;
+        const dropZone = document.getElementById('dropZone'); const fileInput = document.getElementById('fileInput');
+        dropZone.addEventListener('click', () => fileInput.click());
+        fileInput.addEventListener('change', (e) => { if(e.target.files.length) handleFile(e.target.files[0]); });
+        function handleFile(file) {
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const workbook = XLSX.read(new Uint8Array(e.target.result), {type: 'array'});
+                const jsonData = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]]);
+                rawData = jsonData.map(row => {
+                    const norm = {};
+                    for(let k in row) {
+                        const nk = k.trim().toLowerCase();
+                        if(nk.includes('fecha')) norm.fecha = row[k];
+                        else if(nk.includes('camiseta')||nk.includes('modelo')) norm.camiseta = row[k];
+                        else if(nk.includes('unidad')||nk.includes('cant')) norm.unidades = parseInt(row[k])||0;
+                        else if(nk.includes('prov')) norm.provincia = row[k];
+                    }
+                    if(!norm.camiseta) norm.camiseta = "Estándar"; if(!norm.unidades) norm.unidades = 1; if(!norm.provincia) norm.provincia = "Desconocido";
+                    return norm;
+                });
+                document.getElementById('dashboardContent').classList.remove('hidden');
+                render();
+            };
+            reader.readAsArrayBuffer(file);
+        }
+        function render() {
+            let uds = 0, ing = 0; const mods = {}, provs = {};
+            rawData.forEach(d => { uds += d.unidades; ing += d.unidades * PVP_UNITARIO_BASE; mods[d.camiseta] = (mods[d.camiseta]||0) + (d.unidades*PVP_UNITARIO_BASE); provs[d.provincia] = (provs[d.provincia]||0) + d.unidades; });
+            document.getElementById('kpiUnidades').innerText = uds;
+            document.getElementById('kpiIngresos').innerText = ing.toFixed(2) + " €";
+            document.getElementById('kpiIva').innerText = (ing * IVA_FACTOR).toFixed(2) + " €";
+            document.getElementById('kpiMargen').innerText = (ing - (uds * COSTE_UNITARIO)).toFixed(2) + " €";
+            if(chartInst) chartInst.destroy();
+            chartInst = new Chart(document.getElementById('chartModelos').getContext('2d'), {
+                type: 'bar', data: { labels: Object.keys(mods), datasets: [{ label: 'Ingresos', data: Object.values(mods), backgroundColor: '#00E5FF' }] },
+                options: { responsive: true, plugins: { legend: { display: false } } }
+            });
+            const pCont = document.getElementById('provinciasContainer'); pCont.innerHTML = '<h3 class="text-xs font-bold mb-2">Por Provincias</h3>';
+            Object.entries(provs).forEach(([p, u]) => { pCont.innerHTML += `<div class="flex justify-between text-xs py-1 border-b border-gray-800"><span>${p}</span><span class="text-cyan-400 font-bold">${u} uds</span></div>`; });
+        }
+        document.getElementById('downloadTemplate').addEventListener('click', () => {
+            const ws = XLSX.utils.json_to_sheet([{ "Fecha": "2026-09-22", "Camiseta": "Modelo Hacker", "Unidades": 10, "Provincia": "Madrid" }]);
+            const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Ventas"); XLSX.writeFile(wb, "Plantilla_Maxmaxdata.xlsx");
+        });
+    </script>
+</body>
+</html>
